@@ -11,6 +11,7 @@ import { buildCreativeInstruction, promptCategories } from './prompts';
 import CameraView, { CameraViewHandles } from './components/CameraView';
 import AnimationPlayer from './components/AnimationPlayer';
 import LoadingOverlay from './components/LoadingOverlay';
+import ReferenceFiles, { ReferenceFile } from './components/ReferenceFiles';
 import { UploadIcon, SwitchCameraIcon, XCircleIcon, CameraIcon, SaveIcon, FolderOpenIcon } from './components/icons';
 
 // --- FEATURE FLAGS ---
@@ -25,10 +26,14 @@ const ALLOW_MULTIPLE_PROMPT_SELECTION = true;
 const MAX_IMAGES = 9;
 const MAX_FILE_SIZE_MB = 10;
 const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+const MAX_REFERENCE_FILES = 20;
+const MAX_REFERENCE_FILE_SIZE_MB = 20;
+const MAX_REFERENCE_FILE_SIZE_BYTES = MAX_REFERENCE_FILE_SIZE_MB * 1024 * 1024;
 
 interface DraftState {
   originalImages: string[];
   storyPrompt: string;
+  referenceFiles: ReferenceFile[];
 }
 
 const resizeImage = (dataUrl: string, maxWidth: number, maxHeight: number): Promise<string> => {
@@ -85,7 +90,9 @@ const App: React.FC = () => {
   const [loadingMessage, setLoadingMessage] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [storyPrompt, setStoryPrompt] = useState<string>('');
+  const [referenceFiles, setReferenceFiles] = useState<ReferenceFile[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const referenceFileInputRef = useRef<HTMLInputElement>(null);
   const cameraViewRef = useRef<CameraViewHandles>(null);
   const storyPromptTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
@@ -326,8 +333,66 @@ IMAGE OUTPUT REQUIREMENTS:
     });
   };
 
+  const handleReferenceUploadClick = () => {
+    referenceFileInputRef.current?.click();
+  };
+
+  const handleReferenceFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setError(null);
+    const files = event.target.files;
+    if (files && files.length > 0) {
+      if (referenceFiles.length + files.length > MAX_REFERENCE_FILES) {
+        setError(`You can upload a maximum of ${MAX_REFERENCE_FILES} reference files.`);
+        event.target.value = '';
+        return;
+      }
+
+      const newFiles: ReferenceFile[] = [];
+      let filesProcessed = 0;
+      const filesToProcess = Array.from(files);
+
+      for (const file of filesToProcess) {
+        if (file.size > MAX_REFERENCE_FILE_SIZE_BYTES) {
+          setError(`File "${file.name}" is too large. Maximum size is ${MAX_REFERENCE_FILE_SIZE_MB}MB.`);
+          event.target.value = '';
+          return;
+        }
+
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (reader.result) {
+            const newFile: ReferenceFile = {
+              id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+              name: file.name,
+              type: file.type,
+              dataUrl: reader.result as string,
+              size: file.size,
+            };
+            newFiles.push(newFile);
+          }
+          filesProcessed++;
+          if (filesProcessed === filesToProcess.length) {
+            setReferenceFiles(prev => [...prev, ...newFiles]);
+          }
+        };
+        reader.onerror = () => {
+          console.error(`Failed to read file: ${file.name}`);
+          setError(`Could not read file "${file.name}". It may be corrupted.`);
+          event.target.value = '';
+        };
+        reader.readAsDataURL(file);
+      }
+
+      event.target.value = '';
+    }
+  };
+
+  const handleRemoveReferenceFile = (id: string) => {
+    setReferenceFiles(prev => prev.filter(file => file.id !== id));
+  };
+
   const handleSaveDraft = () => {
-    const draft: DraftState = { originalImages, storyPrompt };
+    const draft: DraftState = { originalImages, storyPrompt, referenceFiles };
     localStorage.setItem('bananimateDraft', JSON.stringify(draft));
     setDraftExists(true);
     setShowSavedMessage(true);
@@ -340,6 +405,7 @@ IMAGE OUTPUT REQUIREMENTS:
       const draft: DraftState = JSON.parse(draftString);
       setOriginalImages(draft.originalImages || []);
       setStoryPrompt(draft.storyPrompt || '');
+      setReferenceFiles(draft.referenceFiles || []);
     }
   };
   
@@ -373,6 +439,12 @@ IMAGE OUTPUT REQUIREMENTS:
                 </button>
               </div>
             </header>
+
+            <ReferenceFiles
+              files={referenceFiles}
+              onRemove={handleRemoveReferenceFile}
+              onUpload={handleReferenceUploadClick}
+            />
             
             <div className="relative w-full aspect-square bg-stone-800 border-2 border-dashed border-stone-700 rounded-lg overflow-hidden shadow-lg flex items-center justify-center mb-4">
               {isCameraOpen ? (
@@ -471,8 +543,16 @@ IMAGE OUTPUT REQUIREMENTS:
                 {isCameraOpen ? 'Capture & Animate' : 'Bananimate!'}
               </button>
             </div>
-            
+
             <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept="image/*" multiple />
+            <input
+              type="file"
+              ref={referenceFileInputRef}
+              onChange={handleReferenceFileChange}
+              className="hidden"
+              accept="image/*,application/pdf,.pdf,.doc,.docx,.txt,.md"
+              multiple
+            />
           </div>
         );
       case AppState.Processing:
